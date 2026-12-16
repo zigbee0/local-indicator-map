@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <script src="../lang.js"></script>
+    <script src="i18n-en.js"></script>
+    <title data-en="Regional indicator maps">지방 지표 지도 시각화</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script>
+    <script src="https://d3js.org/d3.v6.min.js"></script>
+    
+    <style>
+        /* --- 기본 스타일 --- */
+        body {
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f4f4;
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+            text-align: center;
+            word-break: keep-all; /* 단어 단위로 줄바꿈 */
+        }
+        .main-container {
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            gap: 20px;
+            width: 100%;
+            max-width: none;
+        }
+        /* --- 탭 스타일 --- */
+        .tab-container {
+            width: 95%;
+            max-width: 800px;
+            margin-bottom: 20px;
+            overflow: hidden;
+            border-bottom: 2px solid #ccc;
+        }
+        .tab-link {
+            background-color: #f1f1f1;
+            float: left;
+            border: 1px solid #ccc;
+            border-bottom: none;
+            outline: none;
+            cursor: pointer;
+            padding: 12px 18px;
+            font-size: 16px;
+            font-weight: bold;
+            transition: background-color 0.3s;
+            border-radius: 5px 5px 0 0;
+            margin-right: 5px;
+        }
+        .tab-link:hover {
+            background-color: #ddd;
+        }
+        .tab-link.active {
+            background-color: #fff;
+            border-bottom: 2px solid #fff;
+            position: relative;
+            top: 2px;
+            border-color: #ccc;
+            border-bottom-color: #fff;
+        }
+        .tab-content {
+            display: none;
+            width: 95%;
+            max-width: 800px; /* PC에서는 폭 제한 */
+        }
+        .tab-content.active {
+            display: block;
+        }
+
+        /* --- 맵 공통 스타일 --- */
+        #map-sido, #map-sigungu {
+            height: 950px;
+            flex-grow: 1;
+            border: 1px solid #ccc;
+            background-color: #ffffff;
+        }
+
+        /* --- 컨트롤 패널 공통 스타일 --- */
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            padding: 15px;
+            background: white;
+            border-radius: 5px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            min-width: 200px;
+        }
+        .control-item {
+            display: flex;
+            flex-direction: column;
+        }
+        .control-item label {
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .control-item select {
+            padding: 5px;
+            border-radius: 3px;
+            border: 1px solid #ccc;
+        }
+        
+        /* --- 범례(Legend) 공통 스타일 --- */
+        .legend {
+            padding: 6px 8px;
+            font: 13px/15px Arial, Helvetica, sans-serif;
+            background: white;
+            background: rgba(255,255,255,0.8);
+            box-shadow: 0 0 15px rgba(0,0,0,0.2);
+            border-radius: 5px;
+            white-space: nowrap;
+            max-height: 380px;
+            overflow-y: auto;
+        }
+        .legend i {
+            width: 18px;
+            height: 18px;
+            float: left;
+            margin-right: 8px;
+            opacity: 0.85;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+        /* 영어 지표 이름은 길어서 범례 제목만 줄바꿈 허용 */
+        html[lang="en"] .legend h4 {
+            white-space: normal;
+            max-width: 180px;
+        }
+        /* 긴 영어 지표 이름 때문에 컨트롤이 넓어져 지도가 좁아지지 않게 한다 (PC) */
+        @media (min-width: 769px) {
+            html[lang="en"] .control-item select {
+                max-width: 240px;
+            }
+        }
+
+        /* --- 시도 전용 스타일 --- */
+        .province-label {
+            background-color: transparent;
+            border: none;
+            box-shadow: none;
+            color: #222;
+            font-size: 12px;
+            font-weight: bold;
+            text-shadow: 1px 1px 2px white, -1px 1px 2px white, 1px -1px 2px white, -1px -1px 2px white;
+        }
+        .control-item label.checkbox-label {
+            display: flex; /* flex 추가 */
+            flex-direction: row;
+            align-items: center;
+            font-weight: normal;
+            margin-top: 5px;
+        }
+        .control-item label.checkbox-label input {
+            margin-right: 8px;
+        }
+        
+        /* --- 시군구 전용 스타일 --- */
+        .sido-label {
+            background: transparent; border: 0; box-shadow: none;
+            color: rgba(0, 0, 0, 0.5); font-size: 12px; font-weight: bold;
+            text-shadow: 0 0 4px white, 0 0 4px white, 0 0 4px white, 0 0 4px white;
+            white-space: nowrap;
+        }
+
+        /* ========================================= */
+        /* ★★★ 모바일 최적화 미디어 쿼리 추가 ★★★ */
+        /* ========================================= */
+        @media (max-width: 768px) {
+            body {
+                padding: 10px; /* 모바일 여백 줄임 */
+            }
+            
+            /* 제목 폰트 크기 조정 */
+            h1 {
+                font-size: 1.5rem;
+                margin-bottom: 15px;
+            }
+
+            .tab-container {
+                width: 100%;
+            }
+
+            .tab-content {
+                width: 100%;
+                max-width: 100%; /* 화면 꽉 차게 */
+            }
+
+            .main-container {
+                /* 중요: 지도가 먼저 있지만 컨트롤을 위로 올리기 위해 reverse 사용 */
+                flex-direction: column-reverse; 
+                gap: 10px;
+            }
+
+            /* 지도 스타일 재정의 */
+            #map-sido, #map-sigungu {
+                width: 100%;
+                height: 60vh; /* 화면 높이의 60% 사용 */
+                min-height: 400px; /* 최소 높이 보장 */
+            }
+
+            /* 컨트롤 박스 스타일 재정의 */
+            .controls {
+                width: 100%;
+                min-width: 0;
+                box-sizing: border-box; /* 패딩 포함 너비 계산 */
+                display: grid; /* 컨트롤들을 가로로 배치하기 위해 grid 사용 */
+                grid-template-columns: 1fr 1fr; /* 2열 배치 */
+                gap: 10px;
+            }
+
+            /* 색상 반전 체크박스는 전체 너비 차지하거나 보기 좋게 조정 */
+            .control-item:last-child {
+                grid-column: 1 / -1; /* 마지막 요소(체크박스)는 전체 너비 사용 */
+                align-items: flex-start;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="tab-container">
+        <button class="tab-link active" onclick="openTab(event, 'sido')" data-en="Provinces">시도</button>
+        <button class="tab-link" onclick="openTab(event, 'sigungu')" data-en="Municipalities">시군구</button>
+    </div>
+
+    <div id="sido-content" class="tab-content active">
+        <h1 data-en="Regional indicator map (provinces)">지방 지표 지도 시각화 (시도)</h1>
+        <div class="main-container">
+            <div id="map-sido"></div>
+            <div class="controls" id="controls-sido">
+                <div class="control-item">
+                    <label for="sido-indicator-select" data-en="Indicator:">지표 선택:</label>
+                    <select id="sido-indicator-select"></select>
+                </div>
+                <div class="control-item">
+                    <label for="sido-year-select" data-en="Year:">연도 선택:</label>
+                    <select id="sido-year-select"></select>
+                </div>
+                <div class="control-item">
+                    <label for="sido-reverse-colors-checkbox" class="checkbox-label">
+                        <input type="checkbox" id="sido-reverse-colors-checkbox">
+                        <span data-en="Reverse colors">색상 반전</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="sigungu-content" class="tab-content">
+        <h1 data-en="Regional indicator map (municipalities)">지방 지표 지도 시각화 (시군구)</h1>
+        <div class="main-container">
+            <div id="map-sigungu"></div>
+            <div class="controls" id="controls-sigungu">
+                <div class="control-item">
+                    <label for="sigungu-indicator-select" data-en="Indicator:">지표 선택:</label>
+                    <select id="sigungu-indicator-select"></select>
+                </div>
+                <div class="control-item">
+                    <label for="sigungu-year-select" data-en="Year:">연도 선택:</label>
+                    <select id="sigungu-year-select"></select>
+                </div>
+                <div class="control-item">
+                    <label style="display: flex; flex-direction: row; align-items: center; gap: 8px; cursor: pointer; font-weight: bold; padding-top: 5px;">
+                        <input type="checkbox" id="sigungu-reverse-colors-checkbox" style="width: 16px; height: 16px; margin: 0;">
+                        <span data-en="Reverse colors">색상 반전</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 탭 전환 시 지도 크기를 재조정하기 위해 맵 객체를 전역 변수로 저장
+        let sidoMapInstance, sigunguMapInstance;
+
+        function openTab(evt, tabName) {
+            // 모든 탭 컨텐츠 숨기기
+            const tabContents = document.querySelectorAll('.tab-content');
+            tabContents.forEach(tc => tc.style.display = 'none');
+
+            // 모든 탭 버튼 비활성화
+            const tabLinks = document.querySelectorAll('.tab-link');
+            tabLinks.forEach(tl => tl.classList.remove('active'));
+
+            // 선택된 탭 컨텐츠 보이기
+            document.getElementById(tabName + '-content').style.display = 'block';
+            
+            // 선택된 탭 버튼 활성화
+            evt.currentTarget.classList.add('active');
+
+            // ★★★ 중요 ★★★
+            // 숨겨진 탭의 지도를 활성화할 때, Leaflet이 크기를 다시 계산하도록 함
+            if (tabName === 'sido' && sidoMapInstance) {
+                sidoMapInstance.invalidateSize();
+            } else if (tabName === 'sigungu' && sigunguMapInstance) {
+                sigunguMapInstance.invalidateSize();
+            }
+        }
+        // 페이지 로드 시 기본 탭(시도)의 컨텐츠를 보이도록 설정
+        document.addEventListener('DOMContentLoaded', () => {
+             document.getElementById('sido-content').style.display = 'block';
+        });
+    </script>
+
+
+    <script>
+    (function() {
+        // IIFE로 감싸 Sigungu 스크립트와 격리
+        
+        // ★★★ 모바일 감지 및 줌 레벨 설정 로직 추가 ★★★
+        const isMobile = window.innerWidth <= 768; // 768px 이하를 모바일로 간주
+        
+        // PC일 때 7.6, 모바일일 때 6.8 (모바일 화면에 맞게 조정)
+        const initialZoom = isMobile ? 6.8 : 7.6; 
+        
+        // 필요하다면 중심 좌표도 다르게 설정 가능 (PC: [36.0, 127.8], 모바일: [36.5, 127.8])
+        const initialCenter = isMobile ? [36.5, 127.8] : [36.0, 127.8]; 
+
+        const map = L.map('map-sido', {
+            minZoom: 5,  // 모바일에서 더 축소할 수 있도록 minZoom 조정 가능
+            maxZoom: 12,
+            zoomDelta: 0.1,
+            zoomSnap: 0.1
+        }).setView(initialCenter, initialZoom); // ★ 변수로 설정한 값 적용
+        
+        sidoMapInstance = map; // 전역 변수에 할당
+
+        // ... (이하 기존 코드 동일)
+
+        let geojsonLayer;
+        let indicatorData; // 전체 원본 데이터
+        let geojsonData;
+        const legend = L.control({position: 'bottomright'});
+        
+        // 컨트롤 요소에 대한 참조를 미리 저장
+        const indicatorSelect = d3.select('#sido-indicator-select');
+        const yearSelect = d3.select('#sido-year-select');
+
+        Promise.all([
+            d3.json('https://raw.githubusercontent.com/southkorea/southkorea-maps/master/kostat/2018/json/skorea-provinces-2018-geo.json'),
+            d3.csv('merge_sido.csv')
+        ]).then(([geo, rawData]) => {
+            geojsonData = geo;
+            indicatorData = rawData; // 원본 데이터 저장
+            
+            populateControls(indicatorData);
+            updateMap();
+        });
+        
+        // 연도 선택 옵션을 동적으로 업데이트하는 함수
+        function updateYearOptions() {
+            const selectedIndicator = indicatorSelect.property('value');
+            if (!indicatorData) return;
+
+            // 1. 선택된 지표에 대해 유효한(null이나 빈 문자열이 아닌) 값을 가진 데이터만 필터링
+            const validData = indicatorData.filter(d => 
+                d[selectedIndicator] != null && d[selectedIndicator] !== ''
+            );
+
+            // 2. 해당 데이터에서 연도 목록을 추출하고 정렬
+            const years = [...new Set(validData.map(d => d.PRD_DE))].sort((a, b) => b - a);
+
+            // 3. 연도 선택(yearSelect)의 옵션을 새 연도 목록(years)에 바인딩
+            const options = yearSelect.selectAll('option').data(years, d => d); // key 함수 사용
+
+            // 4. 기존에 있던 연도 중 새 목록에 없는 것은 제거 (exit)
+            options.exit().remove();
+
+            // 5. 새 목록에만 있는 연도는 새로 추가 (enter)
+            options.enter().append('option')
+                .attr('value', d => d)
+                .text(d => d === '변화' ? GL.L(d, 'Change') : d);
+        }
+
+        // populateControls 함수 수정
+        function populateControls(data) {
+            if (data && data.length > 0) {
+                // 지표 목록 채우기 (변경 없음)
+                const indicators = Object.keys(data[0]).filter(k => k && k.trim() !== '' && k !== 'SNM' && k !== 'PRD_DE');
+                indicatorSelect.selectAll('option').data(indicators).enter().append('option').attr('value', d => d).text(d => mapIndName(d));
+                
+                // 맨 처음 로드 시, 기본 선택된 지표에 대한 연도 목록 채우기
+                updateYearOptions();
+            }
+            
+            // 지표 변경 시, 연도 목록 업데이트 후 맵 업데이트
+            indicatorSelect.on('change', () => {
+                updateYearOptions(); // 연도 목록 먼저 업데이트
+                updateMap();         // 그 다음 맵 업데이트
+            });
+            
+            // 연도 변경 시 맵 업데이트 (변경 없음)
+            yearSelect.on('change', updateMap);
+            
+            // 체크박스 변경 시 맵 업데이트 (변경 없음)
+            d3.select('#sido-reverse-colors-checkbox').on('change', updateMap);
+        }
+        
+        function getShortProvinceName(name) {
+            if (!name) return "";
+            const nameMap = {
+                "서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천",
+                "광주광역시": "광주", "대전광역시": "대전", "울산광역시": "울산", "세종특별자치시": "세종",
+                "경기도": "경기", "강원도": "강원", "충청북도": "충북", "충청남도": "충남",
+                "전라북도": "전북", "전라남도": "전남", "경상북도": "경북", "경상남도": "경남", "제주특별자치도": "제주"
+            };
+            const trimmedName = name.trim();
+            return nameMap[trimmedName] || trimmedName;
+        }
+
+        function updateMap() {
+            if (geojsonLayer) map.removeLayer(geojsonLayer);
+
+            // ID 변경 (indicatorSelect, yearSelect 변수 사용으로 이미 반영됨)
+            const selectedIndicator = indicatorSelect.property('value');
+            const selectedYear = yearSelect.property('value');
+            const isReversed = d3.select('#sido-reverse-colors-checkbox').property('checked');                  
+            const filteredDataForYear = indicatorData.filter(d => d.PRD_DE == selectedYear);
+            const mergedData = new Map();
+
+            for (const row of filteredDataForYear) {
+                if (!row.SNM) continue; 
+                const shortName = getShortProvinceName(row.SNM);
+                if (!mergedData.has(shortName)) {
+                    mergedData.set(shortName, {}); 
+                }
+                const provinceObject = mergedData.get(shortName);
+                for (const key in row) {
+                    if (key !== 'SNM' && key !== 'PRD_DE' && row[key] != null && row[key] !== '') {
+                        provinceObject[key] = row[key];
+                    }
+                }
+            }
+            
+            const dataValues = Array.from(mergedData.values())
+                .map(d => parseFloat(d[selectedIndicator]))
+                .filter(v => !isNaN(v));
+
+            if (dataValues.length === 0) {
+                updateLegend(null, 0);
+                if (geojsonData) {
+                    geojsonLayer = L.geoJson(geojsonData, {
+                        style: { fillColor: '#ccc', weight: 2, opacity: 1, color: 'white', dashArray: '3', fillOpacity: 0.7 },
+                        onEachFeature: (feature, layer) => {
+                            const shortName = getShortProvinceName(feature.properties.name);
+                            let offset = L.point(0, 0);
+                            switch(shortName) {
+                                case '경기': offset = L.point(50, -30); break; case '강원': offset = L.point(-60, 10); break; case '충남': offset = L.point(40, 10); break; case '경북': offset = L.point(-70, -80); break; case '전남': offset = L.point(40, -90); break; case '경남': offset = L.point(-10, -60); break; case '부산': offset = L.point(25, -15); break; case '전북': offset = L.point(35, 25); break; case '충북': offset = L.point(-10, 0); break; case '인천': offset = L.point(10, -20); break; case '제주': offset = L.point(30, -40); break;
+                            }
+                            layer.bindTooltip(GL.L(shortName, GL.sidoEn(shortName) || shortName), { permanent: true, direction: 'center', className: 'province-label', offset: offset }).openTooltip();
+                        }
+                    }).addTo(map);
+                }
+                return;
+            }
+            
+            let maxPrecision = 0;
+            dataValues.forEach(num => {
+                const s = num.toString();
+                if (s.includes('.')) maxPrecision = Math.max(maxPrecision, s.split('.')[1].length);
+            });
+
+            const [minVal, maxVal] = d3.extent(dataValues);
+            
+            let valueDomain, customInterpolator;
+            const baseColors = ['#b2182b','#ef8a62','#fddbc7','#f7f7f7','#d1e5f0','#67a9cf','#2166ac'];
+            const mapColors = isReversed ? [...baseColors].reverse() : baseColors;
+            
+            if (minVal < 0 && maxVal > 0) {
+                const maxAbs = Math.max(Math.abs(minVal), Math.abs(maxVal));
+                valueDomain = [-maxAbs, maxAbs];
+                customInterpolator = d3.interpolateRgbBasis(mapColors);
+            } else if (minVal >= 0) {
+                valueDomain = [minVal, maxVal];
+                customInterpolator = d3.interpolateRgbBasis(mapColors); 
+            } else { 
+                valueDomain = [minVal, maxVal];
+                customInterpolator = d3.interpolateRgbBasis(mapColors);
+            }
+
+            const colorScale = d3.scaleQuantize().domain(valueDomain).range(d3.quantize(customInterpolator, 7));
+
+            geojsonData.features.forEach(feature => {
+                const shortMapName = getShortProvinceName(feature.properties.name);
+                const provinceData = mergedData.get(shortMapName);
+                
+                let value = undefined;
+                if (provinceData && provinceData[selectedIndicator] != null && provinceData[selectedIndicator] !== '') {
+                    const parsedValue = parseFloat(provinceData[selectedIndicator]);
+                    if (!isNaN(parsedValue)) value = parsedValue;
+                }
+                feature.properties.value = value;
+            });
+
+            geojsonLayer = L.geoJson(geojsonData, {
+                style: feature => ({
+                    fillColor: getColor(feature.properties.value, colorScale),
+                    weight: 2, opacity: 1, color: 'white', dashArray: '3', fillOpacity: 0.85
+                }),
+                onEachFeature: (feature, layer) => {
+                    layer.on({ mouseover: highlightFeature, mouseout: resetHighlight });
+                    
+                    const value = feature.properties.value;
+                    const formatOptions = { minimumFractionDigits: maxPrecision, maximumFractionDigits: maxPrecision };
+                    const provName = GL.L(feature.properties.name, GL.sidoEn(feature.properties.name, true) || GL.place(feature.properties.name));
+                    const popupContent = `<b>${provName}</b><br>${mapIndName(selectedIndicator)}: ${value !== undefined ? value.toLocaleString(GL.isEn ? GL.locale : undefined, formatOptions) : GL.L('데이터 없음', 'No data')}`;
+                    layer.bindPopup(popupContent);
+
+                    const shortName = getShortProvinceName(feature.properties.name);
+                    let offset = L.point(0, 0);
+                    switch(shortName) {
+                        case '경기': offset = L.point(50, -30); break; case '강원': offset = L.point(-60, 10); break; case '충남': offset = L.point(40, 10); break; case '경북': offset = L.point(-70, -80); break; case '전남': offset = L.point(40, -90); break; case '경남': offset = L.point(-10, -60); break; case '부산': offset = L.point(25, -15); break; case '전북': offset = L.point(35, 25); break; case '충북': offset = L.point(-10, 0); break; case '인천': offset = L.point(10, -20); break; case '제주': offset = L.point(25, -25); break;
+                    }
+                    layer.bindTooltip(GL.L(shortName, GL.sidoEn(shortName) || shortName), { permanent: true, direction: 'center', className: 'province-label', offset: offset }).openTooltip();
+                }
+            }).addTo(map);
+
+            updateLegend(colorScale, maxPrecision);
+        }
+
+        function getColor(value, scale) { return value === undefined || isNaN(value) ? '#ccc' : scale(value); }
+        function highlightFeature(e) { e.target.setStyle({ weight: 5, color: '#666', dashArray: '' }); }
+        function resetHighlight(e) { geojsonLayer.resetStyle(e.target); }
+        
+        legend.onAdd = function (map) { this._div = L.DomUtil.create('div', 'info legend'); this.update(); return this._div; };
+        legend.update = function (scale, maxPrecision) {
+            const div = this._div;
+            if (!div) return;
+            
+            // ID 변경 (indicatorSelect 변수 사용)
+            let content = '<h4>' + mapIndName(indicatorSelect.property('value')) + '</h4>';
+            if (!scale || !scale.range || scale.range().length === 0) {
+                div.innerHTML = content + GL.L('데이터 없음', 'No data'); return;
+            }
+            
+            const formatNumber = num => (num === undefined || num === null) ? '' : parseFloat(num.toFixed(maxPrecision)).toLocaleString(GL.isEn ? GL.locale : undefined);
+            for (const color of scale.range()) {
+                const extent = scale.invertExtent(color);
+                content += `<div class="legend-item"><i style="background:${color}"></i> <span>${formatNumber(extent[0])} &ndash; ${formatNumber(extent[1])}</span></div>`;
+            }
+            div.innerHTML = content;
+        };
+        function updateLegend(scale, maxPrecision) { legend.update(scale, maxPrecision); }
+        legend.addTo(map);
+
+    })(); // Sido IIFE 끝
+    </script>
+
+
+    <script>
+    (function() {
+        // IIFE로 감싸 Sido 스크립트와 격리
+
+        // ★★★ 모바일 감지 및 줌 레벨 설정 로직 추가 ★★★
+        const isMobile = window.innerWidth <= 768; 
+        
+        // 시군구 지도는 보통 좀 더 확대해서 보므로 값을 적절히 조정하세요.
+        const initialZoom = isMobile ? 6.8 : 7.6; 
+        const initialCenter = isMobile ? [36.5, 127.7] : [36.0, 127.7];
+
+        const map = L.map('map-sigungu', { 
+            zoomSnap: 0.1, 
+            zoomDelta: 0.1 
+        }).setView(initialCenter, initialZoom); // ★ 변수로 설정한 값 적용
+
+        sigunguMapInstance = map; // 전역 변수에 할당
+
+        let geojsonLayer, sidoBorderLayer, indicatorData, sigunguGeoData, sidoGeoData;
+        const legend = L.control({position: 'bottomright'});
+        const sidoLabels = [ { name: '서울', lat: 37.56, lon: 126.97 }, { name: '경기', lat: 37.41, lon: 127.51 }, { name: '인천', lat: 37.45, lon: 126.65 }, { name: '강원', lat: 37.78, lon: 128.26 }, { name: '충남', lat: 36.65, lon: 126.68 }, { name: '충북', lat: 36.80, lon: 127.80 }, { name: '대전', lat: 36.35, lon: 127.38 }, { name: '세종', lat: 36.55, lon: 127.28 }, { name: '경북', lat: 36.57, lon: 128.50 }, { name: '경남', lat: 35.46, lon: 128.21 }, { name: '대구', lat: 35.87, lon: 128.60 }, { name: '울산', lat: 35.53, lon: 129.28 }, { name: '부산', lat: 35.17, lon: 129.07 }, { name: '전북', lat: 35.71, lon: 127.15 }, { name: '전남', lat: 34.81, lon: 126.86 }, { name: '광주', lat: 35.16, lon: 126.84 }, { name: '제주', lat: 33.36, lon: 126.54 } ];
+        const SIDO_CODE_MAP = {
+            '11': '서울', '21': '부산', '22': '대구', '23': '인천', '24': '광주',
+            '25': '대전', '26': '울산', '31': '경기', '32': '강원', '33': '충북',
+            '34': '충남', '35': '전북', '36': '전남', '37': '경북', '38': '경남',
+            '39': '제주', '29': '세종'
+        };
+        
+        // 컨트롤 요소에 대한 참조를 미리 저장
+        const indicatorSelect = d3.select('#sigungu-indicator-select');
+        const yearSelect = d3.select('#sigungu-year-select');
+
+        async function loadAndProcessData() {
+            try {
+                const [sigunguGeo, sidoGeo, rawData] = await Promise.all([
+                    d3.json('https://raw.githubusercontent.com/southkorea/southkorea-maps/master/kostat/2018/json/skorea-municipalities-2018-geo.json'),
+                    d3.json('https://raw.githubusercontent.com/southkorea/southkorea-maps/master/kostat/2018/json/skorea-provinces-2018-geo.json'),
+                    d3.csv('merge_sigungu.csv')
+                ]);
+
+                if (!rawData || rawData.length === 0) {
+                    alert(GL.L("CSV 데이터를 불러오지 못했습니다. 파일 인코딩(UTF-8)과 경로를 확인해주세요.", "Could not load the CSV data. Check the file encoding (UTF-8) and path.")); return;
+                }
+
+                sigunguGeoData = sigunguGeo;
+                sidoGeoData = sidoGeo;
+                
+                const normalizeName = (name) => name ? name.replace(/\s+/g, '').replace(/[시군구]$/, '') : '';
+
+                sigunguGeoData.features.forEach(feature => {
+                    if (feature.properties && feature.properties.code && feature.properties.name) {
+                        const sidoCode = feature.properties.code.substring(0, 2);
+                        const sidoName = SIDO_CODE_MAP[sidoCode] || '';
+                        let sigunguNameRaw = feature.properties.name;
+                        
+                        const specialCases = ['고양시', '성남시', '수원시', '안산시', '안양시', '용인시', '전주시', '창원시', '청주시', '포항시', '천안시'];
+                        specialCases.forEach(caseName => {
+                            if (sigunguNameRaw.startsWith(caseName)) {
+                                sigunguNameRaw = caseName;
+                            }
+                        });
+                        feature.properties.uniqueKey = normalizeName(sidoName + sigunguNameRaw);
+                        feature.properties.displayName = GL.isEn
+                            ? ((GL.sidoEn(sidoName) || sidoName) + " " + mapSigunguEn(feature.properties.name)).trim()
+                            : sidoName + " " + feature.properties.name;
+                    }
+                });
+                
+                rawData.forEach(d => { d.SNM = normalizeName(d.SNM); });
+
+                const indicators = Object.keys(rawData[0]).filter(k => k && k !== 'SNM' && k !== 'PRD_DE');
+                indicatorData = Array.from(d3.group(rawData, d => d.SNM, d => d.PRD_DE), ([SNM, yearMap]) => 
+                    Array.from(yearMap, ([PRD_DE, values]) => {
+                        const result = { SNM, PRD_DE };
+                        indicators.forEach(indicator => { 
+                            // Sigungu 데이터는 숫자로 변환하여 저장
+                            const validValues = values.map(v => +v[indicator]).filter(v => !isNaN(v));
+                            result[indicator] = validValues.length > 0 ? d3.max(validValues) : undefined;
+                        });
+                        return result;
+                    })
+                ).flat();
+                
+                populateControls(indicatorData);
+                updateMap();
+                addSidoLabels();
+
+            } catch (error) {
+                console.error("데이터 로딩/처리 에러:", error);
+                alert(GL.L("데이터를 불러오는 데 실패했습니다.\n에러: ", "Failed to load the data.\nError: ") + error.message);
+            }
+        }
+
+        loadAndProcessData();
+        
+        // 연도 선택 옵션을 동적으로 업데이트하는 함수 (시군구용)
+        function updateYearOptions() {
+            const selectedIndicator = indicatorSelect.property('value');
+            if (!indicatorData) return;
+
+            // 선택된 지표에 대해 유효한(undefined, null이 아닌) 값을 가진 데이터만 필터링
+            // (Sigungu 데이터는 이미 숫자로 파싱되었거나 undefined임)
+            const validData = indicatorData.filter(d => 
+                d[selectedIndicator] != null && !isNaN(d[selectedIndicator])
+            );
+
+            // 해당 데이터에서 연도 목록을 추출하고 정렬
+            const years = [...new Set(validData.map(d => d.PRD_DE))].sort((a, b) => b - a);
+
+            // 연도 선택(yearSelect)의 옵션을 새 연도 목록(years)에 바인딩
+            const options = yearSelect.selectAll('option').data(years, d => d); // key 함수 사용
+
+            // 기존 연도 제거
+            options.exit().remove();
+
+            // 새 연도 추가
+            options.enter().append('option')
+                .attr('value', d => d)
+                .text(d => d === '변화' ? GL.L(d, 'Change') : d);
+        }
+        
+        // populateControls 함수 수정
+        function populateControls(data) { 
+            if (!data || data.length === 0) return; 
+            
+            // 지표 목록 채우기 (변경 없음)
+            const ind = Object.keys(data[0]).filter(k => k && k !== 'SNM' && k !== 'PRD_DE'); 
+            indicatorSelect.selectAll('option').data(ind).enter().append('option').attr('value', d => d).text(d => mapIndName(d)); 
+            
+            // 맨 처음 로드 시, 기본 선택된 지표에 대한 연도 목록 채우기
+            updateYearOptions();
+            
+            // 지표 변경 시, 연도 목록 업데이트 후 맵 업데이트
+            indicatorSelect.on('change', () => {
+                updateYearOptions(); // 연도 목록 먼저 업데이트
+                updateMap();         // 그 다음 맵 업데이트
+            });
+            
+            // 연도 변경 시 맵 업데이트 (변경 없음)
+            yearSelect.on('change', updateMap); 
+            
+            // 체크박스 변경 시 맵 업데이트 (변경 없음)
+            d3.select('#sigungu-reverse-colors-checkbox').on('change', updateMap); 
+        }
+
+        function updateMap() {
+            if (geojsonLayer) map.removeLayer(geojsonLayer);
+            if (sidoBorderLayer) map.removeLayer(sidoBorderLayer);
+
+            // ID 변경 (indicatorSelect, yearSelect 변수 사용으로 이미 반영됨)
+            const ind = indicatorSelect.property('value');
+            const year = yearSelect.property('value');                        
+            const fData = indicatorData.filter(d => d.PRD_DE == year);
+            const dVals = fData.map(d => d[ind]).filter(v => !isNaN(v) && v !== null && v !== '');
+            
+            if (dVals.length === 0) {
+                updateLegend(null, 0);
+                if (sigunguGeoData) geojsonLayer = L.geoJson(sigunguGeoData, { style: { fillColor: '#ccc', weight: 1, opacity: 1, color: 'white', fillOpacity: 0.7 } }).addTo(map);
+            } else {
+                let maxP = 0;
+                dVals.forEach(n => { const p = n.toString().split('.'); if (p.length === 2) maxP = Math.max(maxP, p[1].length); });
+                
+                const dom = d3.extent(dVals), steps = 7;
+                
+                const isReversed = d3.select('#sigungu-reverse-colors-checkbox').property('checked');
+                const colorsNormal = ['#b2182b','#ef8a62','#fddbc7','#f7f7f7','#d1e5f0','#67a9cf','#2166ac'];
+                const colorsReversed = [...colorsNormal].reverse();
+                const colorBasis = isReversed ? colorsReversed : colorsNormal;
+                const interp = d3.interpolateRgbBasis(colorBasis);
+
+                const range = d3.quantize(interp, steps);
+                const scale = d3.scaleQuantize().domain(dom).range(range);
+
+                sigunguGeoData.features.forEach(f => {
+                    const key = f.properties.uniqueKey;
+                    const sData = fData.find(d => d.SNM === key);
+                    f.properties.value = (sData && sData[ind] != null) ? sData[ind] : undefined;
+                });
+
+                geojsonLayer = L.geoJson(sigunguGeoData, { style: f => ({ fillColor: getColor(f.properties.value, scale), weight: 0.5, opacity: 1, color: 'white', fillOpacity: 0.85 }), onEachFeature: (f, l) => { l.on({ mouseover: highlightFeature, mouseout: resetHighlight }); const val = f.properties.value; const pop = `<b>${f.properties.displayName}</b><br>${mapIndName(ind)}: ${val !== undefined ? val.toLocaleString(GL.isEn ? GL.locale : undefined) : GL.L('데이터 없음', 'No data')}`; l.bindPopup(pop); } }).addTo(map);
+                updateLegend(scale, maxP);
+            }
+
+            if (sidoGeoData) {
+                sidoBorderLayer = L.geoJson(sidoGeoData, {
+                    style: { color: 'grey', weight: 2.5, opacity: 1, fillOpacity: 0 },
+                    interactive: false
+                }).addTo(map);
+                sidoBorderLayer.bringToFront(); 
+            }
+        }
+        
+        function resetHighlight(e) {
+            geojsonLayer.resetStyle(e.target);
+            if (sidoBorderLayer) {
+                sidoBorderLayer.bringToFront();
+            }
+        }
+        
+        // --- (이하 Helper Functions는 변경 없음) ---
+        function getColor(v, s) { return v === undefined || isNaN(v) ? '#ccc' : s(v); }
+        function highlightFeature(e) { const l = e.target; l.setStyle({ weight: 3, color: '#333', dashArray: '' }); if (!L.Browser.ie && !L.Browser.opera && !L.Browser.edge) l.bringToFront(); }
+        function addSidoLabels() { sidoLabels.forEach(label => { L.tooltip({ permanent: true, direction: 'center', className: 'sido-label', offset: [0,0] }).setLatLng([label.lat, label.lon]).setContent(GL.L(label.name, GL.sidoEn(label.name) || label.name)).addTo(map); }); }
+        
+        legend.onAdd = function (map) { this._div = L.DomUtil.create('div', 'info legend'); this.update(); return this._div; };
+        legend.update = function (scale, maxPrecision) { 
+            const div = this._div; if (!div) return; 
+            // ID 변경 (indicatorSelect 변수 사용)
+            let content = '<h4>' + mapIndName(indicatorSelect.property('value')) + '</h4>'; 
+            if (!scale || !scale.domain) { content += GL.L('데이터 없음', 'No data'); div.innerHTML = content; return; } 
+            
+            const thresholds = scale.thresholds ? scale.thresholds() : []; 
+            const colors = scale.range(); 
+            const formatNumber = num => parseFloat(num.toFixed(maxPrecision)).toLocaleString(GL.isEn ? GL.locale : undefined); 
+            
+            if (thresholds.length === 0) { 
+                const domain = scale.domain(); 
+                if (domain[0] !== undefined) { 
+                    content += `<div class="legend-item"><i style="background:${colors[0]}"></i> <span>${formatNumber(domain[0])}</span></div>`; 
+                } else { content += GL.L('데이터 없음', 'No data'); } 
+                div.innerHTML = content; return; 
+            } 
+            content += `<div class="legend-item"><i style="background:${colors[0]}"></i> <span> &lt; ${formatNumber(thresholds[0])}</span></div>`; 
+            for (let i = 0; i < thresholds.length - 1; i++) { 
+                const from = thresholds[i], to = thresholds[i+1]; 
+                content += `<div class="legend-item"><i style="background:${colors[i+1]}"></i> <span>${formatNumber(from)} &ndash; ${formatNumber(to)}</span></div>`; 
+            } 
+            content += `<div class="legend-item"><i style="background:${colors[colors.length - 1]}"></i> <span> &gt; ${formatNumber(thresholds[thresholds.length - 1])}</span></div>`; 
+            div.innerHTML = content; 
+        };
+        function updateLegend(scale, maxPrecision) { legend.update(scale, maxPrecision); }
+        legend.addTo(map);
+
+    })(); // Sigungu IIFE 끝
+    </script>
+
+</body>
+</html>

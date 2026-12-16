@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>시도별 지표 시계열 추세</title>
+    <script src="https://d3js.org/d3.v6.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/c3/0.7.20/c3.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/c3/0.7.20/c3.min.js"></script>
+    <style>
+        body { font-family: 'Arial', sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; background-color: #f4f4f4; }
+        .controls { margin-bottom: 20px; padding: 10px; background-color: white; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        #chart { width: 90%; max-width: 1000px; }
+    </style>
+</head>
+<body>
+
+    <h1>시도별 지표 시계열 추세</h1>
+    <div class="controls">
+        <label for="indicator-select">지표 선택: </label>
+        <select id="indicator-select"></select>
+    </div>
+    <div id="chart"></div>
+
+<script>
+    d3.csv("지방지표_merge_sido.csv").then(function(data) {
+        if (!data || data.length === 0) {
+            alert("CSV 파일을 읽지 못했습니다. 파일 인코딩(UTF-8)과 경로를 확인해주세요.");
+            return;
+        }
+
+        // 데이터 숫자형으로 변환
+        data.forEach(d => {
+            d.VAL = (d.VAL && d.VAL !== '') ? +d.VAL : null;
+            d.PRD_DE = d.PRD_DE;
+        });
+        
+        // --- 수정된 부분: 새로운 데이터 구조에 맞게 로직 변경 ---
+
+        // 1. 지표 목록을 'VAR_NM' 열에서 추출
+        const indicators = [...new Set(data.map(d => d.VAR_NM))].sort();
+
+        // 2. 컨트롤 UI 생성
+        const indicatorSelect = d3.select('#indicator-select');
+        indicatorSelect.selectAll('option')
+            .data(indicators)
+            .enter().append('option')
+            .text(d => d);
+
+        // 3. 차트 그리는 함수 (완전히 새로 작성)
+        function drawChart(selectedIndicator) {
+            // 선택된 지표에 해당하는 데이터만 필터링
+            const filteredData = data.filter(d => d.VAR_NM === selectedIndicator);
+
+            const years = [...new Set(filteredData.map(d => d.PRD_DE))].sort();
+            const regions = [...new Set(filteredData.map(d => d.SNM))];
+            
+            const dataByRegion = d3.group(filteredData, d => d.SNM);
+
+            const columns = regions.map(region => {
+                const regionData = dataByRegion.get(region) || [];
+                const valuesByYear = d3.group(regionData, d => d.PRD_DE);
+                
+                const dataSeries = [region];
+                years.forEach(year => {
+                    const yearEntry = valuesByYear.get(year);
+                    const value = yearEntry ? yearEntry[0].VAL : null;
+                    dataSeries.push(value);
+                });
+                return dataSeries;
+            });
+            
+            c3.generate({
+                bindto: '#chart',
+                data: {
+                    x: 'x',
+                    columns: [['x', ...years], ...columns],
+                    type: 'line',
+                    empty: { label: { text: "데이터 없음" } }
+                },
+                axis: {
+                    x: { type: 'category', label: { text: '연도', position: 'outer-center' } },
+                    y: { label: { text: selectedIndicator, position: 'outer-middle' }, tick: { format: d3.format(",") } }
+                },
+                tooltip: { format: { value: (value) => value !== null ? value.toLocaleString() : "데이터 없음" } },
+                grid: { y: { show: true } },
+                zoom: { enabled: true },
+                padding: { right: 30 }
+            });
+        }
+
+        // 4. 이벤트 리스너 및 초기 차트 그리기
+        indicatorSelect.on('change', function() {
+            drawChart(this.value);
+        });
+
+        drawChart(indicators[0]);
+
+    }).catch(error => {
+        alert("치명적 오류: 파일 로딩 Promise가 실패했습니다. 개발자 콘솔을 확인해주세요.\n\n에러 메시지: " + error.message);
+        console.error(error);
+    });
+</script>
+
+</body>
+</html>

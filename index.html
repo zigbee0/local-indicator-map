@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>지방 지표 지도 시각화</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script>
+
+    <script src="https://d3js.org/d3.v6.min.js"></script>
+    
+    <style>
+        body {
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f4f4;
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 20px;
+        }
+        .main-container {
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            gap: 20px;
+            width: 95%;
+            max-width: 800px;
+        }
+        #map {
+            height: 950px;
+            flex-grow: 1;
+            border: 1px solid #ccc;
+            background-color: #ffffff;
+        }
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            padding: 15px;
+            background: white;
+            border-radius: 5px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            min-width: 200px;
+        }
+        .control-item {
+            display: flex;
+            flex-direction: column;
+        }
+        .control-item label {
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .control-item select {
+            padding: 5px;
+            border-radius: 3px;
+            border: 1px solid #ccc;
+        }
+        .legend {
+            padding: 6px 8px;
+            font: 13px/15px Arial, Helvetica, sans-serif;
+            background: white;
+            background: rgba(255,255,255,0.8);
+            box-shadow: 0 0 15px rgba(0,0,0,0.2);
+            border-radius: 5px;
+            white-space: nowrap;
+            max-height: 380px;
+            overflow-y: auto;
+        }
+        .legend i {
+            width: 18px;
+            height: 18px;
+            float: left;
+            margin-right: 8px;
+            opacity: 0.85;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+        .province-label {
+            background-color: transparent;
+            border: none;
+            box-shadow: none;
+            color: #222;
+            font-size: 12px;
+            font-weight: bold;
+            text-shadow: 1px 1px 2px white, -1px 1px 2px white, 1px -1px 2px white, -1px -1px 2px white;
+        }
+        
+        .control-item label.checkbox-label {
+            flex-direction: row;
+            align-items: center;
+            font-weight: normal;
+            margin-top: 5px;
+        }
+        .control-item label.checkbox-label input {
+            margin-right: 8px;
+        }
+        
+        #download-map-image {
+             padding: 10px; 
+             background-color: #4CAF50; 
+             color: white; 
+             border: none; 
+             border-radius: 5px; 
+             cursor: pointer; 
+             font-size: 1em;
+             margin-top: 5px;
+        }
+        #download-map-image:hover {
+            background-color: #45a049;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>지방 지표 지도 시각화</h1>
+
+    <div class="main-container">
+        <div id="map"></div>
+        <div class="controls">
+            <div class="control-item">
+                <label for="indicator-select">지표 선택:</label>
+                <select id="indicator-select"></select>
+            </div>
+            <div class="control-item">
+                <label for="year-select">연도 선택:</label>
+                <select id="year-select"></select>
+            </div>
+            
+            <div class="control-item">
+                <label for="reverse-colors-checkbox" class="checkbox-label">
+                    <input type="checkbox" id="reverse-colors-checkbox">
+                    색상 반전
+                </label>
+            </div>
+        </div>
+    </div>
+
+<script>
+    const map = L.map('map', {
+        minZoom: 6,
+        maxZoom: 10,
+        zoomDelta: 0.1,
+        zoomSnap: 0.1
+    }).setView([36.0, 127.8], 7.6);
+
+    let geojsonLayer;
+    let indicatorData;
+    let geojsonData;
+    const legend = L.control({position: 'bottomright'});
+
+    Promise.all([
+        d3.json('https://raw.githubusercontent.com/southkorea/southkorea-maps/master/kostat/2018/json/skorea-provinces-2018-geo.json'),
+        d3.csv('merge_sido.csv')
+    ]).then(([geo, rawData]) => {
+        geojsonData = geo;
+        indicatorData = rawData;
+        
+        populateControls(indicatorData);
+        updateMap();
+    });
+    
+    function populateControls(data) {
+        const indicatorSelect = d3.select('#indicator-select');
+        const yearSelect = d3.select('#year-select');
+        
+        if (data && data.length > 0) {
+            const indicators = Object.keys(data[0]).filter(k => k && k.trim() !== '' && k !== 'SNM' && k !== 'PRD_DE');
+            indicatorSelect.selectAll('option').data(indicators).enter().append('option').text(d => d);
+            
+            const years = [...new Set(data.map(d => d.PRD_DE))].sort((a, b) => b - a);
+            yearSelect.selectAll('option').data(years).enter().append('option').text(d => d);
+        }
+        
+        indicatorSelect.on('change', updateMap);
+        yearSelect.on('change', updateMap);
+        d3.select('#reverse-colors-checkbox').on('change', updateMap);
+    }
+    
+    /**
+     * ### 최종 이름 변환 함수 ###
+     * CSV나 지도 데이터의 지역 이름이 길거나("서울특별시"), 짧거나("서울"), 공백이 있어도
+     * 모두 일관된 짧은 이름("서울")으로 변환하여 데이터 불일치 문제를 원천적으로 해결합니다.
+     */
+    function getShortProvinceName(name) {
+        if (!name) return ""; // null 또는 undefined 값 처리
+        const nameMap = {
+            "서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천",
+            "광주광역시": "광주", "대전광역시": "대전", "울산광역시": "울산", "세종특별자치시": "세종",
+            "경기도": "경기", "강원도": "강원", "충청북도": "충북", "충청남도": "충남",
+            "전라북도": "전북", "전라남도": "전남", "경상북도": "경북", "경상남도": "경남", "제주특별자치도": "제주"
+        };
+        const trimmedName = name.trim();
+        // nameMap에 긴 이름이 있으면 짧은 이름으로 바꾸고, 없으면(이미 짧은 이름이거나 맵에 없는 경우) 원래 값을 그대로 사용
+        return nameMap[trimmedName] || trimmedName;
+    }
+
+    function updateMap() {
+        if (geojsonLayer) map.removeLayer(geojsonLayer);
+
+        const selectedIndicator = d3.select('#indicator-select').property('value');
+        const selectedYear = d3.select('#year-select').property('value');
+        const isReversed = d3.select('#reverse-colors-checkbox').property('checked');
+        
+        const filteredDataForYear = indicatorData.filter(d => d.PRD_DE == selectedYear);
+        const mergedData = new Map();
+
+        for (const row of filteredDataForYear) {
+            if (!row.SNM) continue; 
+            
+            const shortName = getShortProvinceName(row.SNM);
+            if (!mergedData.has(shortName)) {
+                mergedData.set(shortName, {}); 
+            }
+
+            const provinceObject = mergedData.get(shortName);
+
+            for (const key in row) {
+                if (key !== 'SNM' && key !== 'PRD_DE' && row[key] != null && row[key] !== '') {
+                    provinceObject[key] = row[key];
+                }
+            }
+        }
+        
+        const dataValues = Array.from(mergedData.values())
+            .map(d => parseFloat(d[selectedIndicator]))
+            .filter(v => !isNaN(v));
+
+        if (dataValues.length === 0) {
+            updateLegend(null, 0);
+            if (geojsonData) {
+                geojsonLayer = L.geoJson(geojsonData, {
+                    style: { fillColor: '#ccc', weight: 2, opacity: 1, color: 'white', dashArray: '3', fillOpacity: 0.7 },
+                    onEachFeature: (feature, layer) => {
+                        const shortName = getShortProvinceName(feature.properties.name);
+                        let offset = L.point(0, 0);
+                        switch(shortName) {
+                            case '경기': offset = L.point(50, -30); break; case '강원': offset = L.point(-60, 10); break; case '충남': offset = L.point(40, 10); break; case '경북': offset = L.point(-70, -80); break; case '전남': offset = L.point(40, -90); break; case '경남': offset = L.point(-10, -60); break; case '부산': offset = L.point(25, -15); break; case '전북': offset = L.point(35, 25); break; case '충북': offset = L.point(-10, 0); break; case '인천': offset = L.point(10, -20); break; case '제주': offset = L.point(30, -40); break;
+                        }
+                        layer.bindTooltip(shortName, { permanent: true, direction: 'center', className: 'province-label', offset: offset }).openTooltip();
+                    }
+                }).addTo(map);
+            }
+            return;
+        }
+        
+        let maxPrecision = 0;
+        dataValues.forEach(num => {
+            const s = num.toString();
+            if (s.includes('.')) maxPrecision = Math.max(maxPrecision, s.split('.')[1].length);
+        });
+
+        const [minVal, maxVal] = d3.extent(dataValues);
+        
+        let valueDomain, customInterpolator;
+        const baseColors = ['#b2182b','#ef8a62','#fddbc7','#f7f7f7','#d1e5f0','#67a9cf','#2166ac'];
+        const mapColors = isReversed ? [...baseColors].reverse() : baseColors;
+        
+        if (minVal < 0 && maxVal > 0) {
+            const maxAbs = Math.max(Math.abs(minVal), Math.abs(maxVal));
+            valueDomain = [-maxAbs, maxAbs];
+            customInterpolator = d3.interpolateRgbBasis(mapColors);
+        } else if (minVal >= 0) {
+            valueDomain = [minVal, maxVal];
+            customInterpolator = d3.interpolateRgbBasis(mapColors); 
+        } else { 
+            valueDomain = [minVal, maxVal];
+            customInterpolator = d3.interpolateRgbBasis(mapColors);
+        }
+
+        const colorScale = d3.scaleQuantize().domain(valueDomain).range(d3.quantize(customInterpolator, 7));
+
+        geojsonData.features.forEach(feature => {
+            const shortMapName = getShortProvinceName(feature.properties.name);
+            const provinceData = mergedData.get(shortMapName);
+            
+            let value = undefined;
+            if (provinceData && provinceData[selectedIndicator] != null && provinceData[selectedIndicator] !== '') {
+                const parsedValue = parseFloat(provinceData[selectedIndicator]);
+                if (!isNaN(parsedValue)) value = parsedValue;
+            }
+            feature.properties.value = value;
+        });
+
+        geojsonLayer = L.geoJson(geojsonData, {
+            style: feature => ({
+                fillColor: getColor(feature.properties.value, colorScale),
+                weight: 2, opacity: 1, color: 'white', dashArray: '3', fillOpacity: 0.85
+            }),
+            onEachFeature: (feature, layer) => {
+                layer.on({ mouseover: highlightFeature, mouseout: resetHighlight });
+                
+                const value = feature.properties.value;
+                const formatOptions = { minimumFractionDigits: maxPrecision, maximumFractionDigits: maxPrecision };
+                const popupContent = `<b>${feature.properties.name}</b><br>${selectedIndicator}: ${value !== undefined ? value.toLocaleString(undefined, formatOptions) : '데이터 없음'}`;
+                layer.bindPopup(popupContent);
+
+                const shortName = getShortProvinceName(feature.properties.name);
+                let offset = L.point(0, 0);
+                switch(shortName) {
+                    case '경기': offset = L.point(50, -30); break; case '강원': offset = L.point(-60, 10); break; case '충남': offset = L.point(40, 10); break; case '경북': offset = L.point(-70, -80); break; case '전남': offset = L.point(40, -90); break; case '경남': offset = L.point(-10, -60); break; case '부산': offset = L.point(25, -15); break; case '전북': offset = L.point(35, 25); break; case '충북': offset = L.point(-10, 0); break; case '인천': offset = L.point(10, -20); break; case '제주': offset = L.point(25, -25); break;
+                }
+                layer.bindTooltip(shortName, { permanent: true, direction: 'center', className: 'province-label', offset: offset }).openTooltip();
+            }
+        }).addTo(map);
+
+        updateLegend(colorScale, maxPrecision);
+    }
+
+    function getColor(value, scale) { return value === undefined || isNaN(value) ? '#ccc' : scale(value); }
+    function highlightFeature(e) { e.target.setStyle({ weight: 5, color: '#666', dashArray: '' }); }
+    function resetHighlight(e) { geojsonLayer.resetStyle(e.target); }
+    
+    legend.onAdd = function (map) { this._div = L.DomUtil.create('div', 'info legend'); this.update(); return this._div; };
+    legend.update = function (scale, maxPrecision) {
+        const div = this._div;
+        if (!div) return;
+        
+        let content = '<h4>' + d3.select('#indicator-select').property('value') + '</h4>';
+        if (!scale || !scale.range || scale.range().length === 0) {
+            div.innerHTML = content + '데이터 없음'; return;
+        }
+        
+        const formatNumber = num => (num === undefined || num === null) ? '' : parseFloat(num.toFixed(maxPrecision)).toLocaleString();
+        for (const color of scale.range()) {
+            const extent = scale.invertExtent(color);
+            content += `<div class="legend-item"><i style="background:${color}"></i> <span>${formatNumber(extent[0])} &ndash; ${formatNumber(extent[1])}</span></div>`;
+        }
+        div.innerHTML = content;
+    };
+    function updateLegend(scale, maxPrecision) { legend.update(scale, maxPrecision); }
+    legend.addTo(map);
+
+</script>
+
+</body>
+</html>
